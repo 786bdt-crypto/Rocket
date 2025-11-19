@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>গ্রামীণ দৃশ্যে রকেট প্রবর্তন সিমুলেশন (সাউন্ড সহ)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Need for OrbitControls -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Tone.js library: Added for sound generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    
+    <style>
+        /*
+        পরিবর্তন: fixed container স্টাইলগুলি সরানো হয়েছে
+        যাতে ক্যানভাসটি পুরো স্ক্রিন জুড়ে থাকে এবং কালো বর্ডার রিমুভ হয়।
+        */
+        .canvas-container {
+            position: relative;
+            width: 100vw; /* পুরো ভিউপোর্ট জুড়ে */
+            max-width: 100vw; 
+            height: 100vh; /* পুরো ভিউপোর্ট জুড়ে */
+            min-height: 100vh; 
+            margin: 0; /* মার্জিন নেই */
+            border-radius: 0; /* রাউন্ডেড কর্নার নেই */
+            box-shadow: none; /* শ্যাডো নেই */
+            background-color: transparent; /* ব্যাকগ্রাউন্ড কালার নেই */
+            border: none; /* বর্ডার নেই */
+            overflow: hidden; 
+            transition: all 0.3s ease-in-out; 
+        }
+        
+        /* .is-fullscreen ক্লাস এখন অপ্রয়োজনীয়, তাই এটি রিমুভ করা হয়েছে */
+        /* Three.js Canvas Style */
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%; 
+            touch-action: none;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+        }
+        
+        /* Body Style */
+        body {
+            /* পরিবর্তন: সেন্টারিং এবং প্যাডিং সরানো হয়েছে */
+            display: block; 
+            margin: 0; /* যোগ করা হয়েছে: নিশ্চিত করা যে কোনো ডিফল্ট মার্জিন নেই */
+            justify-content: unset;
+            align-items: unset;
+            min-height: 100vh;
+            background-color: #0f172a;
+            font-family: 'Inter', sans-serif;
+            padding: 0; /* পরিবর্তন: 20px প্যাডিং সরানো হয়েছে */
+            overflow: hidden;
+        }
+        .control-panel {
+            box-sizing: border-box; 
+        }
+    </style>
+</head>
+<body class="text-white">
+    
+    <div class="canvas-container">
+        <!-- The init function of Rural Scene will create a canvas here -->
+        
+        <div id="centerStatusText" class="absolute text-center transform -translate-x-1/2 bg-transparent text-red-500 font-bold text-lg pointer-events-none" style="opacity: 0;">
+        </div>
+        <!-- Rocket Launch Control Panel -->
+        <div class="control-panel absolute bottom-0 left-0 right-0 p-4 flex space-x-2 bg-gray-900 bg-opacity-70 rounded-b-2xl w-full max-w-none">
+            <input 
+                type="text" 
+                id="launchText" 
+                placeholder="আপনার বার্তাটি কমেন্ট-এ লিখুন" 
+                maxlength="30"
+                class="flex-grow p-3 bg-gray-700 text-white rounded-lg border border-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-400"
+            >
+            <button 
+                id="launchButton"
+                class="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow-lg transition duration-200"
+            >
+                প্রবর্তন!
+            </button>
+        </div>
+        <!-- NEW: Fullscreen Button -->
+        <button id="fullscreenButton"
+            class="absolute top-4 right-4 z-40 p-2 rounded-full bg-gray-800/70 text-white hover:bg-gray-700 transition duration-200 shadow-xl"
+            title="ফুলস্ক্রিন মোড টগল করুন">
+            <!-- Fullscreen Icon (SVG from Lucide for a good look) -->
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-5v4m0 0h-4m4 0l-5-5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 0h-4m4 0l-5 5"></path>
+            </svg>
+        </button>
+    </div>
+    <!-- Audio Context Starter -->
+    <div id="audioStartPrompt" class="absolute inset-0 bg-gray-900 bg-opacity-95 flex items-center justify-center z-50 transition-opacity duration-300 hidden">
+        <button id="audioStartButton" class="px-8 py-4 bg-green-500 hover:bg-green-600 text-white text-xl font-bold rounded-xl shadow-2xl animate-pulse">
+            শব্দ চালু করুন (ট্যাপ করুন)
+        </button>
+    </div>
+    <script>
+        // *** Merged Variables for Rocket and Rural Scene ***
+        let scene, camera, renderer, controls, animationFrameId = null;
+        
+        // Custom Rotation State Variables (Rural Scene)
+        let rotationState = 1; 
+        let currentAngle = 0; 
+        const ROTATION_RIGHT_LIMIT = Math.PI / 2; 
+        const ROTATION_LEFT_LIMIT = -Math.PI / 2; 
+        const ROTATION_SPEED = 0.001; 
+        let pauseFrames = 0;
+        const PAUSE_DURATION = 90; 
+        
+        // Camera Follow and Focus Variables (Rocket Scene)
+        let cameraTargetRocket = null;
+        let focusHoldTimer = 0; 
+        const FOCUS_DURATION = 3.0; // ফোকাস ৩ সেকেন্ড ধরে রাখবে
+        let lastExplosionPosition = new THREE.Vector3(); 
+        
+        // Rocket Physics Variables (Rocket Scene)
+        const GRAVITY = 5; 
+        const FIREWORK_LIFETIME = 1.0; 
+        const COLORS = [0xFF4500, 0x00FF7F, 0x1E90FF, 0xFFD700, 0xFF1493, 0xFFFFFF]; 
+        const activeRockets = []; 
+        
+        // ** অবজেক্ট পুলিং ভেরিয়েবল **
+        const BURST_POOL_SIZE = 600; // বিস্ফোরণের জন্য কণার সর্বোচ্চ সংখ্যা
+        const TRAIL_POOL_SIZE = 800; // রকেটের ট্রেইলের জন্য কণার সর্বোচ্চ সংখ্যা
+        const burstParticlePool = []; // বিস্ফোরণ কণার পুল
+        const trailParticlePool = []; // ট্রেইল কণার পুল
+        let nextBurstParticleIndex = 0; 
+        let nextTrailParticleIndex = 0; 
+        
+        // ** নিউ: ফ্ল্যাশ পুলিং ভেরিয়েবল **
+        const FLASH_POOL_SIZE = 10; // সর্বোচ্চ ১০টি একযোগে ফ্ল্যাশ
+        const flashPool = []; // ফ্ল্যাশ অবজেক্টের পুল
+        let nextFlashIndex = 0; // পুলের পরবর্তী ফ্ল্যাশ ইনডেক্স
+        // সক্রিয় টেক্সট (এগুলো পুল করা হয় না কারণ তারা অনন্য)
+        const activeTexts = []; 
+        let userTextQueue = null;
+        let userTextActiveCount = 0;
+        const MESSAGE_LAUNCH_COOLDOWN = 3.0;
+        let lastMessageLaunchTime = 0;
+        const centerPoint = new THREE.Vector3(0, 5, 0); 
+        const MAX_ACTIVE_ROCKETS = 10;
+        
+        // *** Tone.js Audio Variables ***
+        let audioContextStarted = false;
+        let mainSynth, polySynth;
+        
+        // *** Fullscreen Variables ***
+        let isFullscreen = true; // পরিবর্তন: ডিফল্টভাবে ফুলস্ক্রিন ধরে নেওয়া হয়েছে
+        
+        // *** MACRO AUTOMATION VARIABLES ***
+        let macroIntervalId = null;
+        // NEW: For delayed macro restart after a manual launch
+        let macroRestartTimeoutId = null; 
+        let macroMessageIndex = 0;
+        // User-requested list of 10 messages for macro (বাংলা এবং ইংরেজিতে)
+        const macroMessages = [
+            "কমেন্ট লাইক ও শেয়ার করুন", 
+            "শুভ জন্মদিন",  
+            "সাব-স্ক্রাইব করুন",  
+            "হ্যাপি বার্থ ডে জানু",  
+            "হ্যাপি বার্থ ডে বন্ধু", 
+            "বন্ধু আই লাভ ইউ", 
+            "আই লাভ ইউ",
+            "শুভ জন্মদিন",
+            "সাবস্ক্রাইব করুন",
+            "অনেক ভালোবাসা রইলো"
+        ];
+        // অপটিমাইজেশন ৪: ম্যাক্রো চালু হওয়ার মধ্যে বিরতি বৃদ্ধি করা হয়েছে (২৫ সেকেন্ড থেকে ৪০ সেকেন্ড)
+        const MACRO_DELAY_SECONDS = 40000; 
+        // *** END MACRO AUTOMATION VARIABLES ***
+        
+        // *** Helper function to safely dispose of Three.js resources (রকেট এবং টেক্সটের জন্য) ***
+        function disposeObject(object) {
+            if (!object) return;
+            // ডিসপোজাল লুপ: সমস্ত চাইল্ড অবজেক্ট ডিসপোজ এবং রিমুভ করা হবে
+            while (object.children.length > 0) {
+                disposeObject(object.children[0]);
+                object.remove(object.children[0]);
+            }
+            // ম্যাটেরিয়াল এবং জিওমেট্রি ডিসপোজ করা 
+            if (object.geometry) {
+                object.geometry.dispose();
+            }
+            if (object.material) {
+                // ম্যাটেরিয়াল অ্যারে হতে পারে
+                const materials = Array.isArray(object.material) ? object.material : [object.material];
+                materials.forEach(material => {
+                    if (material.map) material.map.dispose();
+                    if (material.lightMap) material.lightMap.dispose();
+                    if (material.aoMap) material.map.dispose();
+                    if (material.emissiveMap) material.emissiveMap.dispose();
+                    if (material.specularMap) material.specularMap.dispose();
+                    if (material.normalMap) material.normalMap.dispose();
+                    if (material.bumpMap) material.bumpMap.dispose();
+                    if (material.displacementMap) material.displacementMap.dispose();
+                    if (material.roughnessMap) material.roughnessMap.dispose();
+                    if (material.metalnessMap) material.metalnessMap.dispose();
+                    if (material.alphaMap) material.alphaMap.dispose();
+                    if (material.envMap) material.envMap.dispose();
+                    material.dispose();
+                });
+            }
+        }
+        
+        // ** অবজেক্ট পুলিং ফাংশন **
+        // একটি নির্দিষ্ট পুলের জন্য কণা তৈরি করে
+        function createParticlePool(size, color, initialSize, poolArray, isBurst = false) {
+            // সমস্ত কণার জন্য একটি সাধারণ জ্যামিতি এবং ম্যাটেরিয়াল ব্যবহার করা হয়
+            const geo = new THREE.SphereGeometry(initialSize, 6, 6);
+            const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 1, blending: THREE.AdditiveBlending });
+            
+            for (let i = 0; i < size; i++) {
+                const particle = new THREE.Mesh(geo, mat);
+                particle.visible = false; // শুরুতে অদৃশ্য
+                particle.scale.setScalar(0); // স্কেল শূন্য করে রাখা
+                
+                // পুলের কণাগুলো ট্র্যাকিংয়ের জন্য ব্যবহৃত হয়
+                particle.userData = {
+                    type: isBurst ? 'burst' : 'trail',
+                    velocity: new THREE.Vector3(),
+                    lifespan: 0, 
+                    age: 0, 
+                    initialScale: initialSize,
+                    gravityFactor: isBurst ? 0.5 : 0
+                };
+                
+                scene.add(particle);
+                poolArray.push(particle);
+            }
+            // যেহেতু জ্যামিতি এখন পুলের সব কণার মধ্যে ভাগ করা হচ্ছে, তাই শুধু একবার ডিসপোজ করলেই হবে।
+            geo.dispose(); 
+            // ম্যাটেরিয়াল ডিসপোজ করা হবে না, কারণ এটি সব কণা ব্যবহার করবে।
+        }
+        // পুল থেকে একটি কণা সক্রিয় করে ফিরিয়ে আনে
+        function getParticleFromPool(isBurst) {
+            let poolArray, poolSize;
+            let indexRef;
+            if (isBurst) {
+                poolArray = burstParticlePool;
+                poolSize = BURST_POOL_SIZE;
+                indexRef = nextBurstParticleIndex;
+            } else {
+                poolArray = trailParticlePool;
+                poolSize = TRAIL_POOL_SIZE;
+                indexRef = nextTrailParticleIndex;
+            }
+            const particle = poolArray[indexRef];
+            // এটিকে সক্রিয় করুন
+            particle.visible = true;
+            particle.scale.setScalar(particle.userData.initialScale); 
+            particle.userData.age = 0; // বয়স পুনরায় সেট করুন
+            // ইনডেক্স বাড়ান এবং পুলের আকারের মধ্যে রাখুন (Circular Indexing)
+            indexRef = (indexRef + 1) % poolSize;
+            if (isBurst) {
+                nextBurstParticleIndex = indexRef;
+            } else {
+                nextTrailParticleIndex = indexRef;
+            }
+            
+            return particle;
+        }
+        // নিউ: ফ্ল্যাশ পুল থেকে একটি অবজেক্ট সক্রিয় করে ফিরিয়ে আনে
+        function getFlashFromPool(position) {
+            const flash = flashPool[nextFlashIndex];
+            
+            // Activate the flash object (show, set position, reset scale/opacity)
+            flash.visible = true; 
+            flash.position.copy(position);
+            flash.scale.setScalar(1.5); // Initial scale for the flash
+            flash.material.opacity = 1.0;
+            
+            // Cycle the index
+            nextFlashIndex = (nextFlashIndex + 1) % FLASH_POOL_SIZE;
+            
+            return flash;
+        }
+        // *** Audio Functions (Tone.js Logic) ***
+        function initAudio() {
+            // Reverb effect setup (for depth)
+            const reverb = new Tone.Reverb({ decay: 2, preDelay: 0.01, wet: 0.3 }).toDestination();
+            // Main Synth for melodies/fanfare
+            mainSynth = new Tone.PolySynth({ 
+                oscillator: { type: "square" },
+                envelope: { attack: 0.01, decay: 0.2, sustain: 0.3, release: 1 }
+            }).connect(reverb);
+            
+            // Fix: Fast-decaying synth for explosion sound.
+            polySynth = new Tone.PolySynth({ 
+                oscillator: { type: "triangle" }, 
+                envelope: { attack: 0.005, decay: 0.1, sustain: 0, release: 0.2 },
+                volume: -10 
+            }).toDestination();
+        }
+        // Function to start audio context
+        function startAudioContext() {
+            if (audioContextStarted) return;
+            try {
+                Tone.start();
+                initAudio();
+                audioContextStarted = true;
+                const promptDiv = document.getElementById('audioStartPrompt');
+                promptDiv.style.opacity = 0;
+                setTimeout(() => promptDiv.classList.add('hidden'), 300);
+            } catch (e) {
+                console.error("Tone.js context failed to start:", e);
+            }
+        }
+        
+        // General celebration fanfare
+        function playFanfare(explosionPosition) {
+            if (!audioContextStarted) return;
+            const volume = Math.max(-15, -40 + explosionPosition.y * 1); 
+            mainSynth.set({ volume: volume });
+            polySynth.set({ volume: volume - 5 }); 
+            // Fanfare notes (C major chord)
+            const now = Tone.now();
+            mainSynth.triggerAttackRelease(["C4", "E4", "G4"], "8n", now);
+            mainSynth.triggerAttackRelease(["G4", "B4", "D5"], "8n", now + 0.15);
+            mainSynth.triggerAttackRelease(["C5", "E5", "G5"], "4n", now + 0.3);
+            // Explosive noise burst
+            polySynth.triggerAttackRelease("C1", "16n", now, 0.9);
+        }
+        // Happy Birthday song
+        function playHappyBirthday(explosionPosition) {
+            if (!audioContextStarted) return;
+            const volume = Math.max(-10, -35 + explosionPosition.y * 1.5);
+            mainSynth.set({ volume: volume });
+            
+            const melody = [
+                ["G4", "8n"], ["G4", "8n"], ["A4", "4n"], ["G4", "4n"], ["C5", "4n"], ["B4", "2n"], 
+                ["G4", "8n"], ["G4", "8n"], ["A4", "4n"], ["G4", "4n"], ["D5", "4n"], ["C5", "2n"], 
+                ["G4", "8n"], ["G4", "8n"], ["G5", "4n"], ["E5", "4n"], ["C5", "4n"], ["B4", "4n"], ["A4", "2n"],
+                ["F5", "8n"], ["F5", "8n"], ["E5", "4n"], ["C5", "4n"], ["D5", "4n"], ["C5", "2n"]
+            ];
+            let time = Tone.now();
+            let delay = 0;
+            
+            melody.forEach(([note, duration]) => {
+                mainSynth.triggerAttackRelease(note, duration, time + delay);
+                delay += Tone.Time(duration).toSeconds();
+            });
+        }
+        
+        // *** Rural Scene Logic (অপরিবর্তিত) ***
+        function createMountainRange(x, z) {
+            function noise(x, z, scale, offset) { return (Math.sin(x * 0.1 * scale + offset) + Math.cos(z * 0.1 * scale + offset)) * 5; }
+            const size = 75, segs = 30, geo = new THREE.PlaneGeometry(size, size * 2, segs, segs * 2); 
+            const posAttr = geo.attributes.position, dispStr = 15;
+            
+            for (let i = 0; i < posAttr.count; i++) {
+                const vx = posAttr.getX(i), vz = posAttr.getY(i);
+                let h = noise(vx, vz, 1.0, 1.0) * 0.5 + noise(vx, vz, 2.0, 2.5) * 0.25 + noise(vx, vz, 4.0, 5.0) * 0.125;
+                const falloff = Math.max(0, 1 - Math.sqrt(vx * vx + vz * vz) / (size * 0.5));
+                posAttr.setZ(i, h * dispStr * falloff);
+            }
+            geo.computeVertexNormals(); posAttr.needsUpdate = true;
+            const mountains = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x808080 }));
+            mountains.rotation.x = Math.PI / 2; mountains.position.set(x, 0, z);
+            mountains.receiveShadow = mountains.castShadow = true;
+            scene.add(mountains);
+        }
+        const houseScale = 0.7; 
+        function createHouse(x, z, scale) {
+            const bodyMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(Math.random(), Math.random(), Math.random()).getHex() }); 
+            const body = new THREE.Mesh(new THREE.BoxGeometry(3 * scale, 4 * scale, 3 * scale), bodyMat);
+            body.position.set(x, 2 * scale, z); 
+            body.castShadow = body.receiveShadow = true; 
+            scene.add(body);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(2.5 * scale, 2 * scale, 4), new THREE.MeshLambertMaterial({ color: 0xA0522D }));
+            roof.position.set(x, 4 * scale + (1 * scale), z); roof.rotation.y = Math.PI / 4; 
+            roof.castShadow = roof.receiveShadow = true;
+            scene.add(roof);
+        }
+        function createTree(x, z) {
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 3, 8), new THREE.MeshLambertMaterial({ color: 0x8B4513 }));
+            trunk.position.set(x, 1.5, z); 
+            trunk.castShadow = trunk.receiveShadow = true; 
+            scene.add(trunk);
+            const leaves = new THREE.Mesh(new THREE.ConeGeometry(2, 4, 8), new THREE.MeshLambertMaterial({ color: 0x38761D }));
+            leaves.position.set(x, 4.5, z); 
+            leaves.castShadow = leaves.receiveShadow = true;
+            scene.add(leaves);
+        }
+        // *** Rocket Scene Logic ***
+        function createCenterDot() {
+            const dotGeometry = new THREE.SphereGeometry(0.1, 16, 16);
+            const dotMaterial = new THREE.MeshBasicMaterial({ color: 0xFF0000, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending });
+            const centerDot = new THREE.Mesh(dotGeometry, dotMaterial);
+            centerDot.position.copy(centerPoint);
+            scene.add(centerDot);
+            dotGeometry.dispose();
+            dotMaterial.dispose();
+        }
+        function createRocketMesh(color) {
+            const rocketGroup = new THREE.Group();
+            const styleId = Math.floor(Math.random() * 3) + 1; 
+            let bodyHeight, coneHeight;
+            const bodyMaterial = new THREE.MeshStandardMaterial({ color: color, metalness: 0.9, roughness: 0.1 }); 
+            const coneMaterial = new THREE.MeshStandardMaterial({ color: 0xDC2626, metalness: 0.5, roughness: 0.2 });
+            const finMaterial = new THREE.MeshStandardMaterial({ color: 0xAAAAAA, metalness: 0.8, roughness: 0.1 });
+            switch (styleId) {
+                case 1: 
+                    bodyHeight = 1.5; coneHeight = 0.5;
+                    const body1 = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, bodyHeight, 12), bodyMaterial); 
+                    body1.position.y = bodyHeight / 2;
+                    rocketGroup.add(body1);
+                    body1.geometry.dispose(); 
+                    const cone1 = new THREE.Mesh(new THREE.ConeGeometry(0.25, coneHeight, 12), coneMaterial); 
+                    cone1.position.y = bodyHeight + coneHeight / 2;
+                    rocketGroup.add(cone1);
+                    cone1.geometry.dispose();
+                    break;
+                case 2: 
+                    bodyHeight = 1.2; coneHeight = 0.4;
+                    const body2 = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.4, bodyHeight, 12), bodyMaterial); 
+                    body2.position.y = bodyHeight / 2;
+                    rocketGroup.add(body2);
+                    body2.geometry.dispose(); 
+                    const cone2 = new THREE.Mesh(new THREE.ConeGeometry(0.4, coneHeight, 12), coneMaterial); 
+                    cone2.position.y = bodyHeight + coneHeight / 2;
+                    rocketGroup.add(cone2);
+                    cone2.geometry.dispose(); 
+                    const finShape = new THREE.Shape();
+                    finShape.moveTo(0, 0); finShape.lineTo(0.5, 0); finShape.lineTo(0, 0.5); finShape.lineTo(0, 0);
+                    const finGeometry = new THREE.ExtrudeGeometry(finShape, { steps: 1, depth: 0.05, bevelEnabled: false });
+                    for (let i = 0; i < 4; i++) {
+                        const fin = new THREE.Mesh(finGeometry, finMaterial);
+                        fin.rotation.y = i * Math.PI / 2;
+                        fin.position.y = 0.1; fin.position.x = 0.35; 
+                        rocketGroup.add(fin);
+                    }
+                    // চূড়ান্ত মেমরি পরিষ্কারের জন্য যোগ করা হলো
+                    finGeometry.dispose(); 
+                    break;
+                case 3: 
+                    bodyHeight = 2.0; coneHeight = 0.8;
+                    const body3 = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, bodyHeight, 12), bodyMaterial); 
+                    body3.position.y = bodyHeight / 2;
+                    rocketGroup.add(body3);
+                    body3.geometry.dispose(); 
+                    const cone3 = new THREE.Mesh(new THREE.ConeGeometry(0.15, coneHeight, 12), coneMaterial); 
+                    cone3.position.y = bodyHeight + coneHeight / 2;
+                    rocketGroup.add(cone3);
+                    cone3.geometry.dispose(); 
+                    const nozzleGeometry = new THREE.CylinderGeometry(0.1, 0.08, 0.4, 6); 
+                    const nozzleMaterial = new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.9, roughness: 0.05 });
+                    for (let i = 0; i < 3; i++) {
+                        const nozzle = new THREE.Mesh(nozzleGeometry, nozzleMaterial);
+                        nozzle.position.y = -0.2; 
+                        nozzle.position.x = 0.15 * Math.cos(i * Math.PI * 2 / 3);
+                        nozzle.position.z = 0.15 * Math.sin(i * Math.PI * 2 / 3);
+                        rocketGroup.add(nozzle);
+                    }
+                    // চূড়ান্ত মেমরি পরিষ্কারের জন্য যোগ করা হলো
+                    nozzleGeometry.dispose(); 
+                    break;
+            }
+            // অবজেক্টের ম্যাটেরিয়ালগুলি ডিসপোজ করা হবে না, কারণ সেগুলি রকেটের সাথে যাবে এবং disposeObject-এ ডিসপোজ হবে।
+            rocketGroup.userData.styleId = styleId; 
+            return rocketGroup;
+        }
+        // *** টেক্সট মেকানিজম অপরিবর্তিত আছে (এটি পুল করা কঠিন) ***
+        function createTextMesh(text, position, color) {
+            if (!text) return;
+            const words = text.split(/\s+/).filter(w => w.length > 0);
+            const formattedLines = [];
+            for (let i = 0; i < words.length; i += 2) {
+                formattedLines.push(words.slice(i, i + 2).join(' '));
+            }
+            if (formattedLines.length === 0) return;
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            const padding = 30; 
+            const TEXTURE_FONT_SIZE = 300; 
+            context.font = `bold ${TEXTURE_FONT_SIZE}px Inter, Arial, sans-serif`;
+            
+            let maxWidth = 0;
+            formattedLines.forEach(line => {
+                const width = context.measureText(line).width;
+                if (width > maxWidth) { maxWidth = width; }
+            });
+            
+            canvas.width = maxWidth + padding * 2;
+            const lineHeight = TEXTURE_FONT_SIZE * 1.2;
+            canvas.height = formattedLines.length * lineHeight + padding * 2;
+            context.font = `bold ${TEXTURE_FONT_SIZE}px Inter, Arial, sans-serif`;
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            const strokeColor = new THREE.Color(color).getStyle();
+            context.strokeStyle = strokeColor; 
+            context.lineWidth = 15;
+            
+            let startY = padding + lineHeight / 2;
+            if (formattedLines.length > 1) {
+                startY = canvas.height / 2 - (formattedLines.length - 1) * lineHeight / 2;
+            }
+            formattedLines.forEach((line, index) => {
+                const yPosition = startY + index * lineHeight;
+                context.strokeText(line, canvas.width / 2, yPosition);
+            });
+            
+            const positions = [];
+            const colors = [];
+            // অপটিমাইজেশন ৬: টেক্সট স্পার্কল কণার সংখ্যা কমানো হয়েছে (১০০ থেকে ৬০)
+            const particleCount = 60; 
+            const imageData = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            const pixelThreshold = 100; 
+            const potentialSparklePositions = [];
+            const base3DWidth = 8; 
+            for (let y = 0; y < canvas.height; y += 4) { 
+                for (let x = 0; x < canvas.width; x += 4) { 
+                    const alpha = imageData[((y * canvas.width + x) * 4) + 3]; 
+                    if (alpha > pixelThreshold) {
+                        const u = (x / canvas.width) - 0.5; 
+                        const v = 0.5 - (y / canvas.height); 
+                        const planeWidthForSparkle = base3DWidth * (canvas.width / canvas.height); 
+                        const planeHeightForSparkle = base3DWidth; 
+                        const sparkleX = u * planeWidthForSparkle;
+                        const sparkleY = v * planeHeightForSparkle;
+                        potentialSparklePositions.push(new THREE.Vector3(sparkleX, sparkleY, 0));
+                    }
+                }
+            }
+            if (potentialSparklePositions.length > 0) {
+                for (let i = 0; i < particleCount; i++) {
+                    const randomIndex = Math.floor(Math.random() * potentialSparklePositions.length);
+                    const p = potentialSparklePositions[randomIndex];
+                    positions.push(p.x, p.y, (Math.random() - 0.5) * 0.1); 
+                    const baseColor = new THREE.Color(color);
+                    const whiteColor = new THREE.Color(0xFFFFFF);
+                    const particleColor = baseColor.clone().lerp(whiteColor, Math.random() * 0.5); 
+                    colors.push(particleColor.r, particleColor.g, particleColor.b);
+                }
+            }
+            const sparkleGeometry = new THREE.BufferGeometry();
+            sparkleGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            sparkleGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            const BASE_SPARKLE_SIZE = 0.15;
+            const sparkleMaterial = new THREE.PointsMaterial({
+                size: BASE_SPARKLE_SIZE, vertexColors: true, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, sizeAttenuation: true,
+            });
+            const sparklePoints = new THREE.Points(sparkleGeometry, sparkleMaterial);
+            sparklePoints.position.set(0, 0, 0);
+            const TARGET_3D_HEIGHT = 5.0;
+            const MAX_SCENE_WIDTH = 15;
+            const planeHeight = TARGET_3D_HEIGHT;
+            let planeWidth = planeHeight * (canvas.width / canvas.height); 
+            const finalPlaneWidth = Math.min(planeWidth, MAX_SCENE_WIDTH);
+            const finalPlaneHeight = finalPlaneWidth < planeWidth 
+                ? finalPlaneWidth * (canvas.height / canvas.width) 
+                : planeHeight;
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.needsUpdate = true;
+            const material = new THREE.MeshBasicMaterial({ 
+                map: texture, transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending 
+            });
+            const geometry = new THREE.PlaneGeometry(finalPlaneWidth, finalPlaneHeight);
+            const textMesh = new THREE.Mesh(geometry, material);
+            textMesh.position.copy(position).add(new THREE.Vector3(0, 0.5, 0)); 
+            textMesh.add(sparklePoints);
+            const MIN_LIFESPAN = 10.0;
+            const MAX_LIFESPAN = 15.0;
+            const randomLifespan = Math.random() * (MAX_LIFESPAN - MIN_LIFESPAN) + MIN_LIFESPAN;
+            
+            textMesh.userData = {
+                age: 0,
+                lifespan: randomLifespan,
+                velocity: new THREE.Vector3(0, 0.5, 0), 
+                sparklePoints: sparklePoints, 
+                baseSparkleSize: BASE_SPARKLE_SIZE,
+            };
+            scene.add(textMesh);
+            activeTexts.push(textMesh);
+        }
+        // রকেটের ট্রেইল কণার জন্য পুল ব্যবহার করা হচ্ছে
+        function createTrailParticle(position, styleId) {
+            // ** পরিবর্তন: পুল থেকে কণা ব্যবহার করুন **
+            const particle = getParticleFromPool(false); // false for trail pool
+            
+            const trailColor = new THREE.Color(0xFF8C00);
+            particle.material.color.set(trailColor); // ট্রেইল রং সেট করুন
+            particle.material.opacity = 0.8; 
+            let offset = 0.2; 
+            if (styleId === 3) { offset = 0.6; }
+            particle.position.copy(position).add(new THREE.Vector3(0, -offset, 0));
+            
+            // userData সেটআপ
+            particle.userData.type = 'trail';
+            particle.userData.velocity.set((Math.random() - 0.5) * 1, -Math.random() * 1 - 0.5, (Math.random() - 0.5) * 1);
+            particle.userData.lifespan = 0.3; 
+            particle.userData.age = 0; 
+            particle.userData.gravityFactor = 0;
+            
+            // `activeParticles` অ্যারেতে কোনো কণা যোগ করা হয় না, কারণ তারা তাদের পুলে থাকে।
+        }
+        function createExplosion(position, color, message) {
+            // Sound triggering logic added
+            const lowerCaseMessage = (message || '').toLowerCase();
+            if (lowerCaseMessage.includes("happy birthday") || lowerCaseMessage.includes("শুভ জন্মদিন")) {
+                playHappyBirthday(position);
+            } else if (message) {
+                playFanfare(position);
+            }
+            
+            // *** CHANGE: Use pooled flash object instead of dynamic creation ***
+            const flash = getFlashFromPool(position);
+            
+            // Add to activeRockets for tracking and decay logic
+            activeRockets.push({ 
+                mesh: flash, isFlash: true, age: 0, lifespan: 0.1 
+            }); 
+            // *** END CHANGE ***
+            // *** OPTIMIZATION FIX: Reduced particle count for better mobile performance (40-60) ***
+            const particleCount = 40 + Math.floor(Math.random() * 20); 
+            const burstSpeed = Math.random() * 8 + 12; 
+            
+            // কণা তৈরি এবং পুল থেকে ব্যবহার
+            for (let i = 0; i < particleCount; i++) {
+                // ** পরিবর্তন: পুল থেকে কণা ব্যবহার করুন **
+                const particle = getParticleFromPool(true); // true for burst pool
+                
+                particle.material.color.set(color); // বিস্ফোরণের রং সেট করুন
+                particle.material.opacity = 1;
+                particle.position.copy(position);
+                
+                const direction = new THREE.Vector3(
+                    Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1
+                ).normalize();
+                // userData পুনরায় সেট করুন
+                particle.userData.type = 'burst';
+                particle.userData.velocity.copy(direction).multiplyScalar(burstSpeed * (Math.random() * 0.5 + 0.5));
+                particle.userData.lifespan = FIREWORK_LIFETIME; 
+                particle.userData.age = 0;
+                particle.userData.gravityFactor = 0.5; 
+            }
+        }
+        function launchRocket(message = null, isUserLaunch = false) {
+            const color = COLORS[Math.floor(Math.random() * COLORS.length)];
+            const shell = createRocketMesh(color); 
+            const styleId = shell.userData.styleId; 
+            let launchX, launchZ, maxHeight;
+            if (isUserLaunch) {
+                launchX = (Math.random() - 0.5) * 0.5; 
+                launchZ = (Math.random() * 4) + 10; 
+                maxHeight = Math.random() * 2.0 + 10.0;
+                if (message && !cameraTargetRocket && focusHoldTimer <= 0) {
+                    cameraTargetRocket = shell; 
+                    focusHoldTimer = 0; 
+                }
+            } else {
+                launchX = (Math.random() * 40) - 20; 
+                launchZ = (Math.random() * 40) - 20; 
+                maxHeight = Math.random() * 2.0 + 8.0;
+            }
+            
+            shell.position.set(launchX, -1, launchZ); 
+            let initialSpeed = (Math.random() < 0.5) 
+                ? (Math.random() * 2.5 + 12.5) 
+                : (Math.random() * 5 + 15);   
+            const horizontalSpeed = (Math.random() - 0.5) * 4; 
+            const depthSpeed = (Math.random() - 0.5) * 2; 
+            shell.userData = {
+                type: 'rocket',
+                velocity: new THREE.Vector3(horizontalSpeed, initialSpeed, depthSpeed),
+                color: color,
+                maxHeight: maxHeight, 
+                trailTimer: 0.0,
+                styleId: styleId,
+                message: message
+            };
+            scene.add(shell);
+            activeRockets.push(shell);
+        }
+        function startRocketLoop() {
+            function spawnRocket() {
+                if (activeRockets.length >= MAX_ACTIVE_ROCKETS) {
+                    setTimeout(spawnRocket, 500);
+                    return; 
+                }
+                let message = null;
+                let isUserLaunch = false;
+                let shouldLaunch = true;
+                if (userTextActiveCount > 0 && userTextQueue) {
+                    userTextActiveCount--; 
+                    isUserLaunch = true;
+                    const currentTime = performance.now() / 1000;
+                    if (currentTime - lastMessageLaunchTime > MESSAGE_LAUNCH_COOLDOWN) { 
+                        message = userTextQueue; 
+                        lastMessageLaunchTime = currentTime;
+                    } else {
+                        message = null; 
+                    }
+                    
+                    if (userTextActiveCount === 0) {
+                        userTextQueue = null; 
+                    }
+                } 
+                
+                if (shouldLaunch) { 
+                    launchRocket(message, isUserLaunch); 
+                }
+                const delay = Math.random() * 1000 + 500; 
+                setTimeout(spawnRocket, delay);
+            }
+            setTimeout(spawnRocket, 1000); 
+        }
+        function updateRockets(deltaTime) {
+            for (let i = activeRockets.length - 1; i >= 0; i--) {
+                const shell = activeRockets[i];
+                if (shell.isFlash) {
+                    // এটি ফ্ল্যাশ অবজেক্ট (পুলেড)
+                    shell.age += deltaTime;
+                    shell.mesh.material.opacity = 1 - (shell.age / shell.lifespan);
+                    
+                    if (shell.age >= shell.lifespan) {
+                        // ফ্ল্যাশ শেষ, মেমরি থেকে মুছে না ফেলে, পুলে ফিরিয়ে দিন (হাইড করুন)
+                        shell.mesh.visible = false; 
+                        shell.mesh.scale.setScalar(0); 
+                        activeRockets.splice(i, 1);
+                    }
+                    continue; 
+                }
+                
+                // রকেট লজিক
+                shell.userData.velocity.y -= GRAVITY * deltaTime;
+                shell.position.addScaledVector(shell.userData.velocity, deltaTime);
+                shell.userData.trailTimer += deltaTime;
+                // ট্রেইল কণা তৈরি
+                // অপটিমাইজেশন ৫: ট্রেইল কণা তৈরির ফ্রিকোয়েন্সি কমানো হয়েছে (০.১ থেকে ০.১৫)
+                if (shell.userData.trailTimer > 0.15) { 
+                    createTrailParticle(shell.position, shell.userData.styleId);
+                    shell.userData.trailTimer = 0;
+                }
+                if (shell.userData.velocity.y < 0 && shell.position.y > shell.userData.maxHeight) {
+                    const explosionPosition = shell.position.clone().add(new THREE.Vector3(0, 0.5, 0));
+                    
+                    createExplosion(explosionPosition, shell.userData.color, shell.userData.message);
+                    
+                    if (shell.userData.message) {
+                        createTextMesh(shell.userData.message, explosionPosition, shell.userData.color);
+                    }
+                    
+                    if (shell === cameraTargetRocket) {
+                        lastExplosionPosition.copy(explosionPosition); 
+                        cameraTargetRocket = null; 
+                        focusHoldTimer = FOCUS_DURATION; 
+                        rotationState = 0; 
+                        camera.userData.focusStartPos = camera.position.clone();
+                        camera.userData.focusStartTarget = controls.target.clone();
+                    }
+                    
+                    // রকেট অবজেক্টের রিসোর্স ডিসপোজ করা (রকেট এখনও নন-পুলেড)
+                    disposeObject(shell);
+                    scene.remove(shell);
+                    activeRockets.splice(i, 1);
+                    continue;
+                }
+                const pos = shell.position;
+                if (pos.y < -20 || pos.y > 50 || Math.abs(pos.x) > 50 || Math.abs(pos.z) > 50) {
+                    
+                    if (shell === cameraTargetRocket) {
+                        cameraTargetRocket = null; 
+                        rotationState = 1; 
+                    }
+                    // সীমার বাইরে যাওয়া রকেট অবজেক্টের রিসোর্স ডিসপোজ করা
+                    disposeObject(shell);
+                    
+                    scene.remove(shell);
+                    activeRockets.splice(i, 1);
+                    continue;
+                }
+            }
+        }
+        
+        // ** পুলড কণা আপডেট ফাংশন **
+        function updatePooledParticles(deltaTime, poolArray) {
+            // সমস্ত পুলের কণার উপর দিয়ে যান (শুধুমাত্র সক্রিয় কণা নয়)
+            for (let i = 0; i < poolArray.length; i++) {
+                const particle = poolArray[i];
+                if (!particle.visible) continue; // নিষ্ক্রিয় কণা এড়িয়ে চলুন
+                particle.userData.age += deltaTime;
+                if (particle.userData.age > particle.userData.lifespan) {
+                    // জীবনকাল শেষ: কণাটিকে পুলে ফিরিয়ে দিন
+                    particle.visible = false; 
+                    particle.scale.setScalar(0);
+                    // ডিসপোজ করার দরকার নেই!
+                } else {
+                    if (particle.userData.type === 'burst') {
+                        // মাধ্যাকর্ষণ প্রয়োগ করুন
+                        particle.userData.velocity.y -= GRAVITY * particle.userData.gravityFactor * deltaTime;
+                    }
+                    particle.position.addScaledVector(particle.userData.velocity, deltaTime);
+                    // সীমার বাইরে চলে গেলে পুলে ফিরিয়ে দিন
+                    const pos = particle.position;
+                    if (pos.y < -20 || pos.y > 50 || Math.abs(pos.x) > 50 || Math.abs(pos.z) > 50) {
+                        particle.visible = false; 
+                        particle.scale.setScalar(0);
+                        continue;
+                    }
+                    // অ্যানিমেশন: ফেড এবং ছোট করুন
+                    const ratio = particle.userData.age / particle.userData.lifespan;
+                    particle.material.opacity = 1 - ratio;
+                    const scaleFactor = 1 - ratio * (particle.userData.type === 'burst' ? 0.7 : 0.4); 
+                    particle.scale.setScalar(particle.userData.initialScale * scaleFactor);
+                }
+            }
+        }
+        
+        function updateTexts(deltaTime) {
+            for (let i = activeTexts.length - 1; i >= 0; i--) {
+                const textMesh = activeTexts[i];
+                textMesh.userData.age += deltaTime;
+                if (textMesh.userData.age > textMesh.userData.lifespan) {
+                    // টেক্সট অবজেক্টের রিসোর্স ডিসপোজ করা (এটি পুল করা হয়নি)
+                    disposeObject(textMesh);
+                    scene.remove(textMesh);
+                    activeTexts.splice(i, 1);
+                    continue;
+                } else {
+                    textMesh.position.addScaledVector(textMesh.userData.velocity, deltaTime);
+                    const pos = textMesh.position;
+                    if (pos.y > 50 || Math.abs(pos.x) > 50 || Math.abs(pos.z) > 50) {
+                        // সীমার বাইরে চলে যাওয়া টেক্সট অবজেক্টের রিসোর্স ডিসপোজ করা
+                        disposeObject(textMesh);
+                        scene.remove(textMesh);
+                        activeTexts.splice(i, 1);
+                        continue;
+                    }
+                    const ratio = textMesh.userData.age / textMesh.userData.lifespan;
+                    const fade = 1 - ratio;
+                    const pulseSpeed = 10; 
+                    const pulseMagnitude = 0.3; 
+                    const flickerFactor = Math.abs(Math.sin(textMesh.userData.age * pulseSpeed));
+                    const baseOpacity = 0.5; 
+                    textMesh.material.opacity = fade * (baseOpacity + (flickerFactor * pulseMagnitude)); 
+                    if (textMesh.userData.sparklePoints) {
+                        const sparklePoints = textMesh.userData.sparklePoints;
+                        sparklePoints.material.opacity = fade * (0.4 + (flickerFactor * 0.6)); 
+                        const sizeFactor = 1 + flickerFactor * 0.5;
+                        sparklePoints.material.size = textMesh.userData.baseSparkleSize * sizeFactor;
+                        sparklePoints.material.needsUpdate = true;
+                    }
+                    textMesh.quaternion.copy(camera.quaternion);
+                }
+            }
+        }
+        
+        // *** Fullscreen & Resize Logic (Modified to use simulated fullscreen) ***
+        
+        function resizeHandler() {
+            const container = document.querySelector('.canvas-container');
+            const fsButton = document.getElementById('fullscreenButton');
+            let width, height;
+            
+            // লজিক পরিবর্তন: এখন সবসময় ভিউপোর্ট সাইজ ব্যবহার করা হবে।
+            width = window.innerWidth;
+            height = window.innerHeight;
+            
+            // যেহেতু কন্টেইনার সবসময় ফুল সাইজ, তাই এই ক্লাস পরিবর্তনের প্রয়োজন নেই।
+            container.classList.remove('is-fullscreen'); 
+            // Update Three.js Renderer and Camera
+            renderer.setSize(width, height);
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            // Hide/show the fullscreen button
+            if (fsButton) {
+                // যেহেতু এখন ডিফল্টভাবে ফুল ভিউ, তাই এই বাটনটি লুকিয়ে রাখা হলো
+                fsButton.style.display = 'none';
+            }
+        }
+        
+        // NEW: Function to simulate fullscreen toggle (ফাংশন স্ট্রাকচার অপরিবর্তিত রাখা হয়েছে)
+        function simulateToggleFullscreen() {
+            // Toggle the local state
+            isFullscreen = !isFullscreen; 
+            // Call the resize handler to apply the new state
+            resizeHandler(); 
+        }
+        
+        // *** MACRO AUTOMATION FUNCTIONS ***
+        function stopMacro() {
+            if (macroIntervalId) {
+                clearInterval(macroIntervalId);
+                macroIntervalId = null;
+                console.log("Auto-Launch Macro Stopped.");
+            }
+            // NEW: Clear any pending restart timeout
+            if (macroRestartTimeoutId) {
+                clearTimeout(macroRestartTimeoutId);
+                macroRestartTimeoutId = null;
+                console.log("Macro Restart Timeout Cleared.");
+            }
+        }
+        
+        // ** সংশোধিত: startMacro ফাংশন থেকে ইনপুট ফিল্ড চেকিং সরানো হয়েছে **
+        function startMacro() {
+            if (macroIntervalId) return;
+            
+            console.log("Auto-Launch Macro Started.");
+            
+            macroIntervalId = setInterval(() => {
+                // Get the next macro message
+                const message = macroMessages[macroMessageIndex];
+                
+                // Directly call performLaunch with the message and isMacro=true
+                performLaunch(message, true); 
+                
+                // Move to the next message (loop back to 0 if at the end)
+                macroMessageIndex = (macroMessageIndex + 1) % macroMessages.length;
+                
+            }, MACRO_DELAY_SECONDS);
+        }
+        // *** END MACRO AUTOMATION FUNCTIONS ***
+        
+        // ** সংশোধিত: performLaunch ফাংশন, যা ম্যাক্রো এবং ম্যানুয়াল ইনপুট উভয়ই হ্যান্ডেল করে **
+        const performLaunch = (message, isMacro = false) => {
+            const launchText = document.getElementById('launchText');
+            // Use the passed message (if macro) or the input value (if manual)
+            const text = message || launchText.value.trim(); 
+            
+            if (text.length === 0) return; // Exit if no message
+            
+            // Only stop the macro if it's NOT a macro launch and text is present
+            if (!isMacro) {
+                stopMacro(); 
+                // NEW LOGIC: Schedule macro restart 25 seconds after the manual launch
+                macroRestartTimeoutId = setTimeout(() => {
+                    startMacro();
+                }, MACRO_DELAY_SECONDS); 
+                console.log(`Manual launch detected. Macro scheduled to restart in ${MACRO_DELAY_SECONDS / 1000} seconds.`);
+            }
+            
+            // Start audio context on first user interaction
+            if (!audioContextStarted) {
+                startAudioContext();
+            }
+            
+            userTextQueue = text;
+            // Increased number of user rockets to 20-30
+            const minRockets = 20; 
+            const maxRockets = 30; 
+            userTextActiveCount = Math.floor(Math.random() * (maxRockets - minRockets + 1)) + minRockets; 
+            
+            // Clear the input field only if it was a manual launch
+            if (!isMacro) {
+                launchText.value = ''; 
+            }
+        };
+
+        function setupUIHandlers() {
+            const launchButton = document.getElementById('launchButton');
+            const launchText = document.getElementById('launchText');
+            const audioStartButton = document.getElementById('audioStartButton');
+            const fullscreenButton = document.getElementById('fullscreenButton'); 
+            
+            // Manual Launch Wrapper: This function is called when the user clicks or presses Enter
+            const handleManualLaunch = () => {
+                // Get the value directly from the input box
+                const text = launchText.value.trim(); 
+                if (text.length > 0) {
+                    // Call performLaunch, marking it as a manual launch (isMacro=false)
+                    performLaunch(text, false); 
+                }
+            };
+            
+            // Event Listeners
+            launchButton.addEventListener('click', handleManualLaunch);
+            launchText.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    handleManualLaunch();
+                }
+            });
+            // Audio start prompt handler
+            audioStartButton.addEventListener('click', startAudioContext);
+            
+            // Fullscreen Handler
+            if (fullscreenButton) {
+                fullscreenButton.addEventListener('click', simulateToggleFullscreen);
+            }
+            // Window resize listener (for screen rotation/desktop resizing)
+            window.addEventListener('resize', resizeHandler); 
+        }
+        
+        // *** Main Initialization Function ***
+        function init() {
+            const container = document.querySelector('.canvas-container');
+            
+            // পরিবর্তন: এখন উইন্ডো সাইজ ব্যবহার করা হবে
+            let initialWidth = window.innerWidth;
+            let initialHeight = window.innerHeight;
+            // Create Renderer and add Canvas
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(1.0); // Optimization: Set pixel ratio to 1.0 (Compositor Stalling)
+            // পরিবর্তন: উইন্ডো সাইজ ব্যবহার করা হলো
+            renderer.setSize(initialWidth, initialHeight); 
+            container.prepend(renderer.domElement); 
+            // Setup Scene, Camera, and Controls
+            scene = new THREE.Scene();
+            // পরিবর্তন: উইন্ডো আস্পেক্ট রেশিও ব্যবহার করা হলো
+            camera = new THREE.PerspectiveCamera(75, initialWidth / initialHeight, 0.1, 1000);
+            camera.position.set(0, 3, 10); 
+            
+            renderer.shadowMap.enabled = true; 
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap; 
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true; controls.dampingFactor = 0.05;
+            controls.maxPolarAngle = 3 * Math.PI / 4; 
+            controls.minPolarAngle = Math.PI / 3;    
+            controls.target.set(0, 1, 0);
+            // 1. Scene Setup (Sky, Lights, Landscape)
+            const skyMat = new THREE.ShaderMaterial({
+                uniforms: {
+                    topColor: { value: new THREE.Color(0xFF6347) }, bottomColor: { value: new THREE.Color(0xFFD700) },
+                    offset: { value: 20 }, exponent: { value: 0.8 }
+                },
+                vertexShader: `varying vec3 vWorldPosition;void main() {vec4 worldPosition = modelMatrix * vec4( position, 1.0 );vWorldPosition = worldPosition.xyz;gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );}`,
+                fragmentShader: `uniform vec3 topColor;uniform vec3 bottomColor;uniform float offset;uniform float exponent;varying vec3 vWorldPosition;void main() {float h = normalize( vWorldPosition + offset ).y;gl_FragColor = vec4( mix( bottomColor, bottomColor, max( pow( max( h, 0.0 ), exponent ), 0.0 ) ), 1.0 );}`,
+                side: THREE.BackSide 
+            });
+            scene.add(new THREE.Mesh(new THREE.SphereGeometry(500, 32, 15), skyMat));
+            const sunLight = new THREE.DirectionalLight(0xFFA500, 1.5); 
+            sunLight.position.set(10, 20, 15); 
+            sunLight.castShadow = true;
+            // অপটিমাইজেশন ১: শ্যাডো ম্যাপের রেজোলিউশন কমানো হয়েছে (৫১২ থেকে ২৫৬)
+            sunLight.shadow.mapSize.width = sunLight.shadow.mapSize.height = 256; 
+            const d = 80; 
+            sunLight.shadow.camera.left = -d; 
+            sunLight.shadow.camera.right = d; 
+            sunLight.shadow.camera.top = d; 
+            sunLight.shadow.camera.bottom = -d; 
+            sunLight.shadow.camera.far = 100;
+            scene.add(sunLight, new THREE.AmbientLight(0xFFEBCD, 1.0)); 
+            const ground = new THREE.Mesh(new THREE.PlaneGeometry(100, 200, 100, 100), new THREE.MeshLambertMaterial({ color: 0x4CAF50 })); 
+            ground.rotation.x = -Math.PI / 2; 
+            ground.receiveShadow = true;
+            scene.add(ground);
+            ground.geometry.dispose();
+            const road = new THREE.Mesh(new THREE.PlaneGeometry(8, 200), new THREE.MeshLambertMaterial({ color: 0x424242 }));
+            road.rotation.x = -Math.PI / 2; road.position.y = 0.01; 
+            road.receiveShadow = true;
+            scene.add(road);
+            road.geometry.dispose();
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0xFFA500 }), lineGeo = new THREE.BoxGeometry(0.2, 0.01, 4); 
+            for (let i = -90; i < 90; i += 8) {
+                const line = new THREE.Mesh(lineGeo, lineMat);
+                line.position.set(0, 0.02, i); scene.add(line);
+                line.geometry.dispose(); 
+            }
+            // অপটিমাইজেশন ২: বাড়ির সংখ্যা কমানো হয়েছে
+            for (let i = -40; i < 40; i += 10) { 
+                createHouse(-10, i, houseScale); createHouse(10, i + 5, houseScale);
+            }
+            // অপটিমাইজেশন ৩: গাছের সংখ্যা কমানো হয়েছে
+            for (let i = -50; i < 50; i += 15) {
+                createTree(-14, i); createTree(14, i + 8);
+            }
+            // মাউন্টেন রেঞ্জ একই রাখা হয়েছে 
+            createMountainRange(0, -50); 
+            createMountainRange(70, -30); 
+            createMountainRange(-70, -30);
+            createMountainRange(0, -120); 
+            createMountainRange(60, 20); 
+            createMountainRange(-60, 20);
+            // 2. ** অবজেক্ট পুলিং তৈরি করা **
+            // ট্রেইল কণা পুল
+            createParticlePool(TRAIL_POOL_SIZE, 0xFF8C00, 0.25, trailParticlePool, false); 
+            // বিস্ফোরণ কণা পুল
+            createParticlePool(BURST_POOL_SIZE, 0xFFFFFF, 0.6, burstParticlePool, true); 
+            
+            // ** নিউ: ফ্ল্যাশ পুল তৈরি করা (সাদা আলোর ঝলক) **
+            const flashGeo = new THREE.SphereGeometry(1.5, 8, 8);
+            const flashMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, transparent: true, opacity: 1, blending: THREE.AdditiveBlending });
+            for (let i = 0; i < FLASH_POOL_SIZE; i++) {
+                const flash = new THREE.Mesh(flashGeo, flashMat);
+                flash.visible = false;
+                flash.scale.setScalar(0);
+                scene.add(flash);
+                flashPool.push(flash);
+            }
+            // যেহেতু জ্যামিতি পুলের সব ফ্ল্যাশের মধ্যে ভাগ করা হয়েছে, তাই একবার ডিসপোজ করা হলো
+            flashGeo.dispose();
+            // 3. Rocket Scene Initialization Calls
+            createCenterDot();
+            startRocketLoop();
+            // Show audio context prompt
+            document.getElementById('audioStartPrompt').classList.remove('hidden');
+            
+            // ইনিশিয়ালাইজেশনের পর একবার রিসাইজ হ্যান্ডলার কল করা হয়।
+            resizeHandler();
+            
+            animate();
+        }
+        // *** Main Animation Loop (Merged) ***
+        let lastTime = 0;
+        function animate(time) {
+            animationFrameId = requestAnimationFrame(animate);
+            const deltaTime = (time - lastTime) / 1000; 
+            lastTime = time;
+            // 1. Camera Tracking and Rotation Logic (অপরিবর্তিত)
+            if (cameraTargetRocket) {
+                controls.target.copy(cameraTargetRocket.position);
+                focusHoldTimer = 0; 
+                rotationState = 0; 
+            } else if (focusHoldTimer > 0) {
+                const LERP_ALPHA = 0.05; 
+                const desiredDistance = 12; 
+                const focusTargetYOffset = 0.5; 
+                const currentToTarget = camera.position.clone().sub(controls.target); 
+                const explosionToCameraDir = currentToTarget.normalize();
+                
+                const finalCameraPos = lastExplosionPosition.clone()
+                    .addScaledVector(explosionToCameraDir, desiredDistance)
+                    .add(new THREE.Vector3(0, 3, 0)); 
+                
+                const finalTarget = lastExplosionPosition.clone().add(new THREE.Vector3(0, focusTargetYOffset, 0));
+                
+                camera.position.lerp(finalCameraPos, LERP_ALPHA); 
+                controls.target.lerp(finalTarget, LERP_ALPHA);  
+                focusHoldTimer = Math.max(0, focusHoldTimer - deltaTime);
+                if (focusHoldTimer <= 0) {
+                    controls.target.set(0, 1, 0); 
+                    rotationState = 1;
+                }
+            } else {
+                controls.target.set(0, 1, 0); 
+                if (rotationState === 1) { 
+                    if (currentAngle < ROTATION_RIGHT_LIMIT) {
+                        const angleStep = Math.min(ROTATION_SPEED, ROTATION_RIGHT_LIMIT - currentAngle);
+                        const axis = new THREE.Vector3(0, 1, 0);
+                        const cameraPosition = camera.position.clone().sub(controls.target);
+                        cameraPosition.applyAxisAngle(axis, -angleStep); 
+                        camera.position.copy(cameraPosition.add(controls.target));
+                        currentAngle += angleStep;
+                    } else {
+                        currentAngle = ROTATION_RIGHT_LIMIT; 
+                        rotationState = 0; 
+                        pauseFrames = PAUSE_DURATION;
+                    }
+                } else if (rotationState === -1) { 
+                    if (currentAngle > ROTATION_LEFT_LIMIT) {
+                        const angleStep = Math.min(ROTATION_SPEED, currentAngle - ROTATION_LEFT_LIMIT);
+                        const axis = new THREE.Vector3(0, 1, 0);
+                        const cameraPosition = camera.position.clone().sub(controls.target);
+                        cameraPosition.applyAxisAngle(axis, angleStep); 
+                        camera.position.copy(cameraPosition.add(controls.target));
+                        currentAngle -= angleStep;
+                    } else {
+                        currentAngle = ROTATION_LEFT_LIMIT; 
+                        rotationState = 0; 
+                        pauseFrames = PAUSE_DURATION;
+                    }
+                } else if (rotationState === 0) { 
+                    pauseFrames--;
+                    if (pauseFrames <= 0) {
+                        if (currentAngle >= ROTATION_RIGHT_LIMIT) {
+                            rotationState = -1; 
+                        } else if (currentAngle <= ROTATION_LEFT_LIMIT) {
+                            rotationState = 1;
+                        }
+                    }
+                }
+            }
+            
+            // 2. Physics Updates: পুলড কণা আপডেট ফাংশন এখন ব্যবহৃত হবে
+            if (deltaTime < 0.1) {
+                updateRockets(deltaTime); // রকেট এবং ফ্ল্যাশ আপডেট করে
+                updatePooledParticles(deltaTime, burstParticlePool); // বিস্ফোরণ কণা আপডেট করে
+                updatePooledParticles(deltaTime, trailParticlePool); // ট্রেইল কণা আপডেট করে
+                updateTexts(deltaTime); 
+            }
+            controls.update(); 
+            renderer.render(scene, camera);
+        }
+        // Initialization and handler setup
+        window.onload = () => { 
+            init(); 
+            setupUIHandlers(); 
+            // *** NEW: Start the macro automatically when the app loads ***
+            startMacro(); 
+        };
+        
+        window.addEventListener('beforeunload', () => { if (animationFrameId) cancelAnimationFrame(animationFrameId); });
+    </script>
+</body>
+</html>
